@@ -178,7 +178,7 @@ function draw(){
       }
     }
   }
-  const info=$('recapture-help'),message=recaptures.join('\n');
+  const info=$('recapture-help'),message=recaptures.map(PardonLanguage.translate).join('\n');
   if(info.textContent!==message)info.textContent=message;
   info.hidden=!message;
   $('board').innerHTML='';
@@ -195,13 +195,19 @@ function stats(r){
 }
 function note(t){log.push(t);$('log').textContent=log.slice(-30).join('\n');}
 function reset(){run++;game=new Pardon();sel=pending=last=preview=danger=lostHint=null;mine=[];carry=[];better=false;endDrag();busy=false;seen={};log=[];$('log').textContent='';$('chat').innerHTML='';$('ask').hidden=true;stats();
+  seen[positionKey(game)]=1;
   const c=$('color').value;me=c==='r'?(Math.random()<.5?'w':'b'):c;
   busy=true;say('You play '+(me==='w'?'White':'Black')+'. Press Start game when you are ready.');$('start').hidden=false;draw();
+}
+function positionKey(g){
+  const parts=g.fen().split(' ').slice(0,4);
+  if(parts[3]!=='-'&&!g.legal().some(m=>m.enpassant))parts[3]='-';
+  return parts.join(' ');
 }
 function play(uci,quiet){
   const cap=at(uci.slice(2,4))||(at(uci.slice(0,2)).toLowerCase()==='p'&&uci[0]!==uci[2]);
   game.move(uci);last=uci;draw();if(game.inCheck())sound('check');else if(!quiet)sound(cap?'capture':'move');
-  const key=game.fen().split(' ').slice(0,4).join(' ');seen[key]=(seen[key]||0)+1;
+  const key=positionKey(game);seen[key]=(seen[key]||0)+1;
   const st=seen[key]>2?'draw':game.status();
   if(st==='playing')return false;
   busy=true;
@@ -251,7 +257,31 @@ function analyzeInBackground(fen,uci,depth,threshold){
     }catch(e){fallback();}
   });
 }
-function tryMove(uci){
+function choosePromotion(uci){
+  const dialog=document.createElement('dialog');
+  dialog.setAttribute('aria-label',PardonLanguage.translate('Choose promotion'));
+  const title=document.createElement('p');
+  title.textContent=PardonLanguage.translate('Choose promotion');
+  dialog.append(title);
+  const row=document.createElement('div');row.className='row';
+  for(const [letter,label] of [['q','Queen'],['r','Rook'],['b','Bishop'],['n','Knight']]){
+    const button=document.createElement('button');button.type='button';
+    const p=uci[3]==='8'?'w':'b';
+    button.innerHTML='<span class="'+p+'">'+piece(p==='w'?letter.toUpperCase():letter)+'</span>';
+    button.title=PardonLanguage.translate(label);button.setAttribute('aria-label',button.title);
+    button.style.cssText='width:3.2rem;height:3.2rem;padding:.2rem;display:grid;place-items:center';
+    button.querySelector('svg').style.cssText='width:2.4rem;height:2.4rem';
+    button.onclick=()=>{dialog.close();dialog.remove();tryMove(uci.slice(0,4)+letter,true);};
+    row.append(button);
+  }
+  dialog.append(row);
+  const cancel=document.createElement('button');cancel.textContent=PardonLanguage.translate('Cancel');
+  cancel.onclick=()=>dialog.close();dialog.append(cancel);
+  dialog.onclose=()=>{dialog.remove();draw();};
+  document.body.append(dialog);dialog.showModal();
+}
+function tryMove(uci,promotionChosen=false){
+  if(uci.length===5&&!promotionChosen){choosePromotion(uci);return;}
   if($('mode').value==='none'){
     const taken=at(uci.slice(2,4));sound(taken?'capture':'move');
     commit(uci);return;
@@ -471,7 +501,7 @@ function refreshLanguage(){
   languageLabel.firstChild.textContent=PardonLanguage.current==='de'?'Sprache':'Language';
   for(const p of $('chat').children)if(p.dataset.original)p.textContent=PardonLanguage.translate(p.dataset.original);
   $('mute').textContent=PardonLanguage.translate('Sound: '+(muted?'off':'on'));
-  arrows();
+  if(game)draw();else arrows();
 }
 languageSelect.onchange=()=>{PardonLanguage.set(languageSelect.value);refreshLanguage();};
 PardonLanguage.set(languageSelect.value);
@@ -482,30 +512,69 @@ logo.before(halo);
 halo.append(logo);
 halo.style.cssText='display:inline-grid;place-items:center;position:relative;padding:16px;margin:-16px;flex-shrink:0';
 let spinRate=1,spinTimer;
+const sparks=document.createElement('canvas');
+sparks.width=sparks.height=112;
+sparks.style.cssText='position:absolute;width:112px;height:112px;pointer-events:none;z-index:2';
+halo.prepend(sparks);
+logo.style.position='relative';logo.style.zIndex='1';
+const sparkCtx=sparks.getContext('2d');
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+let frame=0,particles=[],lastFrame=0,sparkFrame=0,particleTimer=null,particleActive=false,maxHoldUntil=0;
+function syncLogoSpin(){
+  const spin=logo.getAnimations().find(a=>a.animationName==='spin');
+  if(spin)spin.updatePlaybackRate(spinRate);
+}
+function animateSparks(t){
+  if(!sparkCtx)return;
+  const dt=Math.min(32,t-lastFrame||16)/16;lastFrame=t;
+  sparkCtx.clearRect(0,0,112,112);
+  if(particleActive&&!reducedMotion.matches&&++sparkFrame%5===0){
+    const a=Math.random()*Math.PI*2,r=17+Math.random()*5;
+    particles.push({x:56+Math.cos(a)*r,y:56+Math.sin(a)*r,
+      vx:Math.cos(a)*.55,vy:Math.sin(a)*.55,life:28+Math.random()*14});
+  }
+  particles=particles.filter(p=>p.life>0);
+  for(const p of particles){
+    p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;
+    sparkCtx.fillStyle='rgba(78,128,220,'+Math.max(0,p.life/42)*.65+')';
+    sparkCtx.beginPath();sparkCtx.arc(p.x,p.y,1,0,Math.PI*2);sparkCtx.fill();
+  }
+  if((particleActive&&!reducedMotion.matches)||particles.length)frame=requestAnimationFrame(animateSparks);
+  else{frame=0;lastFrame=0;}
+}
 logo.tabIndex=0;
 logo.setAttribute('role','button');
 logo.setAttribute('aria-label','Spin Pardon logo');
 logo.style.cursor='pointer';
 function glowLogo(){
   const speed=Math.max(0,Math.min(1,(spinRate-1)/119));
-  const heat=Math.max(0,(spinRate-8)/112);
   logo.style.scale=String(1+0.2*speed);
-  halo.style.background=heat
-    ? 'radial-gradient(ellipse at center, rgba(20,48,160,'+(heat*.55)+') 0%, rgba(20,48,160,'+(heat*.36)+') 42%, transparent 76%)'
+  halo.style.background=speed>0.03
+    ? 'radial-gradient(ellipse at center, rgba(20,48,160,'+(speed*.4)+') 0%, rgba(20,48,160,'+(speed*.2)+') 42%, transparent 72%)'
     : 'none';
+  if(spinRate===120&&!particleActive&&particleTimer===null&&!reducedMotion.matches){
+    particleTimer=setTimeout(()=>{
+      particleTimer=null;
+      if(spinRate!==120)return;
+      particleActive=true;
+      if(!frame&&sparkCtx)frame=requestAnimationFrame(animateSparks);
+    },500);
+  }else if(spinRate<120&&particleTimer!==null){
+    clearTimeout(particleTimer);particleTimer=null;
+  }
+  if(spinRate<90)particleActive=false;
 }
 function spinLogo(){
+  const previous=spinRate;
   spinRate=Math.min(120,spinRate+10);
-  glowLogo();
-  const animation=logo.getAnimations().find(a=>a.animationName==='spin');
-  if(animation)animation.updatePlaybackRate(spinRate);
+  if(previous<120&&spinRate===120)maxHoldUntil=performance.now()+600;
+  glowLogo();syncLogoSpin();
   clearInterval(spinTimer);
   spinTimer=setInterval(()=>{
+    if(performance.now()<maxHoldUntil)return;
     spinRate=1+(spinRate-1)*0.88;
     if(spinRate<1.02)spinRate=1;
-    glowLogo();
-    const active=logo.getAnimations().find(a=>a.animationName==='spin');
-    if(active)active.updatePlaybackRate(spinRate);
+    glowLogo();syncLogoSpin();
     if(spinRate===1)clearInterval(spinTimer);
   },150);
 }

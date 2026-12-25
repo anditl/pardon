@@ -70,6 +70,89 @@
     }
     return n;
   }
+  function positional(g,next,m,us,them){
+    const t=type(m.piece),file=i=>i&7,rank=i=>i>>4;
+    const pawns=(pos,c,f)=>pos.b.filter((p,i)=>!(i&0x88)&&p&&side(p)===c&&type(p)==='p'&&file(i)===f);
+    const friendly=us==='w'?'P':'p';
+    const filePawns=(pos,f)=>pawns(pos,us,f).length+pawns(pos,them,f).length;
+    const center=[51,52,67,68];
+    const centerControl=pos=>center.filter(i=>pos.attacked(i,us)).length;
+    const king=next.b.indexOf(us==='w'?'K':'k');
+    const destFile=file(m.to);
+    const neighbors=f=>[f-1,f+1].filter(x=>x>=0&&x<8);
+    const rules=[
+      [!!m.rook,'Castling shelters your king and brings a rook closer to the center.'],
+      [!!m.promo,'A pawn reaching the last rank can become a queen, rook, bishop or knight. Choose the piece that best fits the position.'],
+      [next.inCheck(),'Your move gives check, so the opponent must answer the threat to their king.'],
+      [t==='p'&&m.cap&&Math.abs(destFile-3.5)<Math.abs(file(m.from)-3.5),
+        'Your pawn captures toward the center, bringing it closer to the central files.'],
+      [!!m.cap,'Your move captures an opposing '+names[type(m.cap)]+'. Check the possible recaptures before trading.'],
+      [t==='n'&&rank(m.from)===(us==='w'?7:0)&&file(m.to)>0&&file(m.to)<7,'Your knight develops toward the center, where it can reach more squares.'],
+      [t==='b'&&rank(m.from)===(us==='w'?7:0),'Your bishop develops onto an active diagonal.'],
+      [centerControl(next)>centerControl(g),'Your pieces control more central squares after this move.'],
+      [t==='p'&&center.includes(m.to),'Your pawn occupies a central square and limits the opponent’s space.'],
+      [t==='r'&&filePawns(next,destFile)===0,'Your rook reaches an open file, where no pawns block its path.'],
+      [t==='r'&&pawns(next,us,destFile).length===0,'Your rook reaches a semi-open file with no friendly pawn in front of it.'],
+      [t==='r'&&rank(m.to)===(us==='w'?1:6),'Your rook reaches the opponent’s second rank, where it can pressure pawns.'],
+      [t==='p'&&pawns(next,us,destFile).length===1&&neighbors(destFile).every(f=>!pawns(next,us,f).length),'This pawn has no friendly pawns on neighboring files. Watch for an isolated pawn.'],
+      [t==='p'&&pawns(next,us,destFile).length>pawns(g,us,destFile).length,'This creates doubled pawns on one file. They can be harder to defend.'],
+      [t==='p'&&![...Array(8).keys()].some(f=>Math.abs(f-destFile)<=1&&
+        next.b.some((p,i)=>!(i&0x88)&&p&&side(p)===them&&type(p)==='p'&&file(i)===f&&
+          (us==='w'?rank(i)<rank(m.to):rank(i)>rank(m.to)))),
+        'Your pawn has no enemy pawn ahead on its file or neighboring files. It may become a passed pawn.'],
+      [t==='p'&&defenders(next,m.to,us)>defenders(g,m.from,us),'Your advanced pawn has more friendly support on its new square.'],
+      [t==='n'&&center.includes(m.to)&&defenders(next,m.to,us)>0,'Your knight occupies a central square with friendly support.'],
+      [t==='b'&&next.b.filter(p=>p&&side(p)===us&&type(p)==='b').length>=2,'Your bishops can work together on diagonals of both colors.'],
+      [king>=0&&t==='p'&&kingCover(next,us)>kingCover(g,us),'Your pawn move adds protection near your king.'],
+      [thisSquareAttacked(g,m.from,them)&&!next.attacked(m.to,them),'Your moved piece is no longer directly attacked on its new square.'],
+      [t==='n'&&[0,7].includes(destFile),'Your knight is on the edge of the board. It has fewer possible jumps there.'],
+      [t==='p'&&rank(m.to)===(us==='w'?1:6),'Your pawn is one step from promotion. Watch whether the opponent can stop it.'],
+      [t==='r'&&next.b.some((p,i)=>!(i&0x88)&&p===friendly&&file(i)===destFile&&
+        (us==='w'?rank(i)<rank(m.to):rank(i)>rank(m.to))),
+        'Your rook is behind a friendly pawn on the same file. It can support the pawn as it advances.'],
+      [t==='p'&&Math.abs(file(m.to)-file(m.from))===1,
+        'Your pawn captures diagonally and changes the pawn structure. Look for newly opened lines.'],
+      [t==='b'&&defenders(next,m.to,us)>0&&!next.attacked(m.to,them),
+        'Your bishop has friendly support on its new square and is not directly attacked.'],
+      [t==='n'&&threatCount(next,m.to,us)>threatCount(g,m.from,us),
+        'Your knight attacks more enemy pieces from its new square. Look for tactical opportunities.'],
+      [t==='r'&&rank(m.to)===(us==='w'?7:0)&&file(m.from)!==destFile,
+        'Your rook moves along the back rank. It may be able to work with your other rook.'],
+      [t==='k'&&kingCover(next,us)<kingCover(g,us)&&next.legal().some(x=>x.cap&&x.to===m.to)===false,
+        'Your king moves away from some nearby pawn cover. Check the opponent’s checking moves.'],
+      [t==='p'&&file(m.from)===file(m.to)&&defenders(next,m.to,us)===0&&next.attacked(m.to,them),
+        'Your advanced pawn is attacked and has no direct defender. Check whether it can be taken safely.'],
+      [t==='b'&&defenders(next,m.to,us)>defenders(g,m.from,us)&&next.attacked(m.to,them),
+        'Your bishop moves to an attacked square with more friendly support. Check the trade sequence.'],
+      [t==='q'&&rank(m.from)===(us==='w'?7:0)&&rank(m.to)!==rank(m.from),'Your queen leaves its starting rank. Watch for attacks that could force it to move again.']
+    ];
+    const found=rules.find(([yes])=>yes);
+    return found?found[1]:null;
+  }
+  function thisSquareAttacked(g,i,c){return g.attacked(i,c);}
+  function threatCount(g,i,us){
+    const pos=copy(g);pos.turn=us;pos.ep='-';
+    return new Set(pos.pseudo().filter(m=>m.from===i&&m.cap).map(m=>m.to)).size;
+  }
+  function teach(tip,m){
+    const principles=[
+      [/Castling|near your king|king cover|pawn cover/,'Protect your king before opening lines.'],
+      [/captures toward the center/,'Capturing toward the center often improves central control. Check tactics first.'],
+      [/captures an opposing/,'Before exchanging pieces, compare the position after the recapture.'],
+      [/Promotion|promotion/,'A passed pawn becomes more dangerous as it approaches promotion.'],
+      [/knight develops|bishop develops|center|central|centre/,'Try to control the center so your pieces have room to work.'],
+      [/open file|semi-open file|back rank|rook moves/,'Rooks usually work best on open lines and together.'],
+      [/isolated pawn|doubled pawns|pawn structure|pawn captures/,'Look at the pawn structure before exchanging pawns.'],
+      [/friendly support|defender|support|attacked square|advanced pawn/,'Before moving or trading, count attackers and defenders.'],
+      [/edge of the board/,'Knights usually have more options near the center.'],
+      [/bishops can work|active diagonal/,'Give your bishops clear diagonals to work on.'],
+      [/queen leaves/,'Develop your minor pieces before bringing the queen out early.'],
+      [/no longer directly attacked/,'Check whether your pieces are safe on their new squares.']
+    ];
+    const match=principles.find(([pattern])=>pattern.test(tip));
+    if(!match)return tip;
+    return 'Remember: '+match[1]+' On the board: '+names[type(m.piece)]+' '+square(m.from)+'–'+square(m.to)+'. '+tip;
+  }
   Pardon.prototype.explain=function(uci,best,reply,st,score){
     const us=this.turn,them=us==='w'?'b':'w',foe=color(them);
     const after=copy(this);
@@ -149,6 +232,7 @@
     const m=this.legal().find(x=>Pardon.uci(x)===uci);
     if(!m)return '';
     const us=this.turn,them=us==='w'?'b':'w',next=copy(this);next.make(m);
+    if(next.status()==='checkmate')return describe.call(this,uci);
     // Examine attacks after the move as if the same side could move again.
     // This identifies threats, which the opponent may still be able to stop.
     const threats=copy(next);threats.turn=us;threats.ep='-';
@@ -193,6 +277,7 @@
       return 'This move offers your '+names[type(m.piece)]+
         '. The short search cannot establish enough compensation. The offer may be risky; check the opponent’s replies.';
     }
-    return describe.call(this,uci);
+    const tip=positional(this,next,m,us,them);
+    return tip?teach(tip,m):describe.call(this,uci);
   };
 })(Pardon);

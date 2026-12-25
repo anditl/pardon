@@ -103,6 +103,16 @@ class Pardon {
   }
   status() {
     if (!this.legal().length) return this.inCheck() ? 'checkmate' : 'stalemate';
+    const material=[];
+    for(let i=0;i<120;i++){
+      const p=!(i&0x88)&&this.b[i];
+      if(p&&p.toLowerCase()!=='k')material.push({type:p.toLowerCase(),square:i});
+    }
+    if(!material.length||material.length===1&&['b','n'].includes(material[0].type))return 'draw';
+    if(material.every(p=>p.type==='b')){
+      const shade=i=>((i&7)+(i>>4))&1;
+      if(material.every(p=>shade(p.square)===shade(material[0].square)))return 'draw';
+    }
     return this.half >= 100 ? 'draw' : 'playing';
   }
   evaluate() {
@@ -182,8 +192,8 @@ class Pardon {
     if (next.status() === 'checkmate') return `Your ${who} gives checkmate and wins the game.`;
     const out = [], safe = !next.legal().some(x => x.to === m.to);
     if (m.rook) out.push('castles, which tucks your king away and brings a rook into play');
-    if (m.cap) out.push(`captures a ${N[m.cap.toLowerCase()]}${safe ? ' that ${Foe} cannot win back from you right away' : ''}`);
-    if (next.inCheck()) out.push('gives check, so ${Foe} has to react');
+    if (m.cap) out.push(`captures a ${N[m.cap.toLowerCase()]}${safe ? ' that '+Foe+' cannot win back from you right away' : ''}`);
+    if (next.inCheck()) out.push('gives check, so '+Foe+' has to react');
     if (this.attacked(m.from, them) && safe) out.push(`gets your ${who} out of danger`);
     const guarded = [];
     for (let i = 0; i < 120; i++) {
@@ -212,7 +222,7 @@ class Pardon {
       if (m.cap) {
         const back = next.legal().some(x => x.to === m.to);
         if (!back) return `Your ${N[type(m.cap)]} is left unprotected: the ${foe} ${who} can simply take it.`;
-        if (VAL[type(m.cap)] > VAL[type(m.piece)] + 50) return `The black ${who} can take your ${N[type(m.cap)]}. Even if you recapture, you lose material.`;
+        if (VAL[type(m.cap)] > VAL[type(m.piece)] + 50) return `The ${foe} ${who} can take your ${N[type(m.cap)]}. Even if you recapture, you lose material.`;
       }
       next.turn = opp;
       const hit = next.pseudo().filter(x => x.from === m.to && x.cap && (type(x.cap) === 'k' || VAL[type(x.cap)] > VAL[type(m.piece)]));
