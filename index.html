@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Pardon – the forgiving chess engine</title>
+<title>Pardon – Chess, explained</title>
 <meta name="claude:search" content="Pardon is a chess training game against an engine that explains your blunders and lets you retry as often as you like. Drag and drop pieces, hear sound effects, get hints and inspect debug values such as thinking time.">
 <link rel="icon" href="Pardon/logo.png">
 <style>
@@ -58,7 +58,8 @@ details{border-top:1px solid var(--line);padding-top:.5rem}summary{cursor:pointe
 details.inner{margin-top:.5rem}
 #set label{display:flex;justify-content:space-between;align-items:center;gap:.6rem;width:100%}
 #set select{margin:0;max-width:11rem}
-main{max-width:86rem;grid-template-columns:14rem minmax(0,1fr) 20rem}
+main{max-width:90rem;grid-template-columns:14rem minmax(0,1fr) 20rem}
+#wrap{max-width:min(52rem,max(20rem,100vh - 5rem))}
 #controls{display:flex;flex-direction:column;gap:.6rem;min-width:0}
 @media (max-width:68rem){main{grid-template-columns:12rem minmax(0,1fr)}aside{grid-column:1/-1}}
 @media (max-width:46rem){main{grid-template-columns:minmax(0,1fr)}#chat{height:14rem}aside{grid-column:auto}}
@@ -96,18 +97,20 @@ main{max-width:86rem;grid-template-columns:14rem minmax(0,1fr) 20rem}
 <script src="Pardon/coordinate-pardon.js"></script>
 <script src="Pardon/sounds.js"></script>
 <script src="Pardon/language.js"></script>
+<script src="Pardon/coach-worker-source.js"></script>
 <script>
-const $=id=>document.getElementById(id), BASE='M11 40h23v-5H11z',G={
-p:'M16 35l4-15h5l4 15zM22.5 9a6 6 0 1 0 .1 0z',
-r:'M14 35l2-18h-4V8h5v4h3V8h5v4h3V8h5v9h-4l2 18z',
-n:'M14 35c0-9 8-10 9-16l-9 5-4-5 11-11 2-4 3 5c8 4 9 14 6 26z',
-b:'M16 35l3-9c-6-6-1-14 3.500-18c4.500 4 9.500 12 3.500 18l3 9zM22.500 3a2.500 2.500 0 1 0 .1 0z',
-q:'M13 35L8 12l8 9 6.500-15 6.500 15 8-9-5 23z',
-k:'M14 35c-12-17 1-23 7-15v-8h-5V8h5V3h3v5h5v4h-5v8c6-8 19-2 7 15z'};
+const $=id=>document.getElementById(id), BASE='M11 39q0-3 3-4h17q3 1 3 4v2H11z',G={
+p:'M16 35q4-6 4-13c-5-3-4-11 2.5-11s7.5 8 2.5 11q0 7 4 13z',
+r:'M15 35l2-16-4-3V8h5v5h3V8h4v5h3V8h5v8l-4 3 2 16z',
+n:'M14 35q0-7 7-12l-7 2-4-4 4-6 7-6 2-5 4 5q11 5 7 19l-2 7z',
+b:'M15 35q5-6 5-10c-8-5-3-12 2.5-17 5.5 5 10 12 2.5 17q0 4 5 10zM22.5 3a2.5 2.5 0 1 0 .1 0z',
+q:'M15 35L10 15l7 6 5.5-13L28 21l7-6-5 20zM10 10a2.5 2.5 0 1 0 .1 0zM22.5 3a2.5 2.5 0 1 0 .1 0zM35 10a2.5 2.5 0 1 0 .1 0z',
+k:'M15 35q-8-12-3-17 4-4 9 2v-8h-5V8h5V3h3v5h5v4h-5v8q5-6 9-2 5 5-3 17z'};
+const detail={p:'M18 29h9',r:'M16 17h13M16 31h13',n:'M19 15l2-1M15 21l5-3M25 14q7 6 4 16',b:'M23 13l-4 7M17 30h11',q:'M16 30h13',k:'M16 30h13'};
 const NAMES={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'};
 let preview,game,sel,pending,busy,seen,log,last,drag,ac,muted=false,run=0;
 const at=(s,g=game)=>g.b[(8-+s[1])*16+s.charCodeAt(0)-97];
-let danger=null,me='w',mine=[],better=false,penOn=false,pen=null,lostHint=null;
+let danger=null,me='w',mine=[],better=false,penOn=false,pen=null,lostHint=null,carry=[];
 function arrow(m,color){
   const xy=s=>me==='w'?[s.charCodeAt(0)-96.5,8.5-s[1]]:[104.5-s.charCodeAt(0),s[1]-.5],[x,y]=xy(m),[a,b]=xy(m.slice(2,4)),g=Math.atan2(b-y,a-x);
   const tip=d=>(a-.4*Math.cos(g+d))+','+(b-.4*Math.sin(g+d));
@@ -126,6 +129,7 @@ function arrowMeaning(uci,g,kind){
 }
 function arrows(){
   let h=mine.map(m=>arrow(m,'#e69500')).join('');
+  if(busy&&!pending&&!preview)for(const [move,color] of carry)h+=arrow(move,color);
   if(lostHint&&!pending)h+=arrow(lostHint,'#2e9e44');
   if(danger&&!pending)h+=arrow(danger,'#d32f2f');
   if(pending&&pending.threat&&$('mode').value!=='strict')h+=arrow(pending.threat,'#d32f2f');
@@ -150,7 +154,7 @@ const say=(t,warn)=>{
   else if(t.startsWith('Good move!'))p.className='good';
   $('chat').append(p);$('chat').scrollTop=1e9;
 };
-const piece=p=>'<svg viewBox="0 0 45 45"><path d="'+G[p.toLowerCase()]+BASE+'"/></svg>', side=p=>p===p.toUpperCase()?'w':'b';
+const piece=p=>'<svg viewBox="0 0 45 45"><path d="'+G[p.toLowerCase()]+BASE+'"/><path fill="none" stroke-width="1.1" stroke-linecap="round" d="'+detail[p.toLowerCase()]+'"/></svg>', side=p=>p===p.toUpperCase()?'w':'b';
 const buffers={};
 function sound(n){
   if(muted)return;
@@ -190,7 +194,7 @@ function stats(r){
   $('stats').innerHTML=rows.map(([a,b])=>'<dt>'+a+'</dt><dd>'+b+'</dd>').join('');
 }
 function note(t){log.push(t);$('log').textContent=log.slice(-30).join('\n');}
-function reset(){run++;game=new Pardon();sel=pending=last=preview=danger=lostHint=null;mine=[];better=false;endDrag();busy=false;seen={};log=[];$('log').textContent='';$('chat').innerHTML='';$('ask').hidden=true;stats();
+function reset(){run++;game=new Pardon();sel=pending=last=preview=danger=lostHint=null;mine=[];carry=[];better=false;endDrag();busy=false;seen={};log=[];$('log').textContent='';$('chat').innerHTML='';$('ask').hidden=true;stats();
   const c=$('color').value;me=c==='r'?(Math.random()<.5?'w':'b'):c;
   busy=true;say('You play '+(me==='w'?'White':'Black')+'. Press Start game when you are ready.');$('start').hidden=false;draw();
 }
@@ -207,16 +211,62 @@ function play(uci,quiet){
 }
 // let the browser paint the move before the search blocks the thread
 const later=fn=>{const id=run;requestAnimationFrame(()=>setTimeout(()=>id===run&&fn(),20));};
+// Start quickly and deepen only when the first result needs a closer look.
+function analyzePosition(fen,uci,maxDepth,threshold,quickOnly=false){
+  const game=new Pardon(fen),after=new Pardon(fen);
+  if(!after.move(uci))return null;
+  const status=after.status();
+  function pass(depth,time){
+    const best=game.search({depth,time});
+    const reply=after.search({depth:Math.max(1,best.depth-1),time});
+    const score=status==='checkmate'?100000:status==='playing'?-reply.score:0;
+    return {best,reply,score,loss:Math.max(0,best.score-score)};
+  }
+  let r=pass(Math.min(3,maxDepth),450);
+  const tactical=!!game.legal().find(m=>Pardon.uci(m)===uci&&m.cap)||after.inCheck();
+  if(!quickOnly&&maxDepth>3&&status==='playing'&&
+    (r.loss>=threshold*.5||r.best.depth<3||r.reply.depth<2||tactical))
+    r=pass(maxDepth,1400);
+  const uncertain=status==='playing'&&(r.best.depth<Math.min(3,maxDepth)||r.reply.depth<Math.min(2,Math.max(1,r.best.depth-1)));
+  return {loss:uncertain?0:r.loss,uncertain,best:r.best.move,threat:r.reply.move,
+    why:game.explain(uci,r.best,r.reply,status,r.score)};
+}
+function analyzeInBackground(fen,uci,depth,threshold){
+  return new Promise(resolve=>{
+    let worker,url,timer,done=false;
+    const finish=result=>{
+      if(done)return;done=true;clearTimeout(timer);
+      if(worker)worker.terminate();if(url)URL.revokeObjectURL(url);
+      resolve(result);
+    };
+    const fallback=()=>finish(analyzePosition(fen,uci,Math.min(3,depth),threshold,true));
+    try{
+      const handler='self.onmessage=e=>{try{self.postMessage(('+analyzePosition.toString()+')(...e.data));}catch(err){self.postMessage(null);}}';
+      url=URL.createObjectURL(new Blob([COACH_WORKER_SOURCE,'\n;',handler],{type:'text/javascript'}));
+      worker=new Worker(url);
+      worker.onmessage=e=>e.data?finish(e.data):fallback();
+      worker.onerror=fallback;
+      timer=setTimeout(fallback,9000);
+      worker.postMessage([fen,uci,depth,threshold]);
+    }catch(e){fallback();}
+  });
+}
 function tryMove(uci){
   if($('mode').value==='none'){
     const taken=at(uci.slice(2,4));sound(taken?'capture':'move');
     commit(uci);return;
   }
+  carry=[];
+  if(danger)carry.push([danger,'#d32f2f']);
+  if(lostHint)carry.push([lostHint,'#2e9e44']);
   lostHint=null;
-  busy=true;sel=danger=null;mine=[];better=false;preview=uci;draw();
+  busy=true;sel=danger=null;better=false;preview=uci;draw();
   const taken=at(uci.slice(2,4));sound(taken?'capture':'move');
-  later(()=>{
-    const j=game.judge(uci,+$('depth').value);
+  const id=run;
+  later(async()=>{
+    const j=await analyzeInBackground(game.fen(),uci,+$('depth').value,+$('strict').value);
+    if(id!==run)return;
+    if(!j){preview=null;busy=false;draw();say('I could not analyze that move. Please try again.');return;}
     note('check '+uci+': loss '+j.loss+', best '+j.best);
     if(j.loss>=+$('strict').value){pending={uci,...j};$('ask').hidden=false;$('hint').disabled=false;draw();sound('pardon');
       $('hint').hidden=$('mode').value==='strict';
@@ -249,7 +299,7 @@ function engineMove(){
     }
     stats(r);note('reply '+r.move+' in '+r.ms+' ms');
     const id=run;
-    setTimeout(()=>{if(id!==run)return;busy=false;if(!play(r.move)){say('Your move.');warn();}},Math.max(0,+$('delay').value-r.ms));
+    setTimeout(()=>{if(id!==run)return;carry=[];busy=false;if(!play(r.move)){say('Your move.');warn();}},Math.max(0,+$('delay').value-r.ms));
   });
 }
 // beginner mode: point out a piece that is in danger
@@ -276,7 +326,7 @@ $('board').onpointerdown=e=>{
   const s=e.target.dataset.s;if(!s||!e.isPrimary)return;
   if(e.button===2||penOn){e.preventDefault();pen=s;return;}
   if(busy)return;
-  mine=[];arrows();
+  arrows();
   e.preventDefault();endDrag();
   const m=find(s);if(m)return tryMove(m);
   const p=at(s);sel=p&&side(p)===me&&game.turn===me?s:null;draw();
@@ -298,9 +348,22 @@ document.onpointerup=e=>{
 };
 document.onpointercancel=()=>{pen=null;endDrag();draw();};
 $('redo').onclick=()=>{pending=preview=null;busy=false;$('ask').hidden=true;draw();sound('back');say('Try again.');};
+function hintExplanation(uci,pv=[]){
+  const reason=game.describe(uci);
+  const position=new Pardon(game.fen()),line=[];
+  if(!position.move(uci))return '';
+  for(const move of pv.slice(1,3)){
+    const m=position.legal().find(x=>Pardon.uci(x)===move);
+    if(!m)break;
+    const name=position.turn==='w'?'White':'Black';
+    line.push(name+' plays '+NAMES[m.piece.toLowerCase()]+' '+move.slice(0,2)+'–'+move.slice(2,4));
+    position.make(m);
+  }
+  return 'Why it helps: '+reason+(line.length?' Possible continuation: '+line.join('; ')+'.':'');
+}
 $('lost').onclick=()=>{
   if(pending){
-    if(pending.best){better=true;arrows();say('Hint: try your '+NAMES[at(pending.best.slice(0,2)).toLowerCase()]+' from '+pending.best.slice(0,2)+' to '+pending.best.slice(2,4)+'.');}
+    if(pending.best){better=true;arrows();say('Hint: try your '+NAMES[at(pending.best.slice(0,2)).toLowerCase()]+' from '+pending.best.slice(0,2)+' to '+pending.best.slice(2,4)+'.');say(hintExplanation(pending.best));}
     return;
   }
   if(busy||!$('start').hidden||game.turn!==me||game.status()!=='playing'){
@@ -309,7 +372,8 @@ $('lost').onclick=()=>{
   const result=game.search({depth:Math.min(3,+$('depth').value),time:1000});
   if(!result.move){say('I could not find a move to suggest.');return;}
   lostHint=result.move;arrows();
-  say('Green arrow — Try moving your '+NAMES[at(lostHint.slice(0,2)).toLowerCase()]+' from '+lostHint.slice(0,2)+' to '+lostHint.slice(2,4)+'. '+game.describe(lostHint));
+  say('Green arrow — Try moving your '+NAMES[at(lostHint.slice(0,2)).toLowerCase()]+' from '+lostHint.slice(0,2)+' to '+lostHint.slice(2,4)+'.');
+  say(hintExplanation(lostHint,result.pv));
 };
 $('keep').onclick=()=>commit(pending.uci);
 $('hint').onclick=()=>{better=true;arrows();say('Green arrow: '+game.describe(pending.best));
@@ -348,7 +412,8 @@ try{
 }catch(e){}
 opponentSelect.onchange=()=>{try{localStorage.setItem('pardon-opponent',opponentSelect.value);}catch(e){}};
 opponentLabel.append(opponentSelect);
-$('depth').parentElement.firstChild.textContent='Coaching analysis depth ';
+$('depth').parentElement.firstChild.textContent='Max coaching depth ';
+$('depth').value='5';
 const freePlay=document.createElement('option');
 freePlay.value='none';freePlay.textContent='Just play';
 $('mode').append(freePlay);

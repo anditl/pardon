@@ -89,8 +89,12 @@
       if(skewer)return 'The '+names[type(m.piece)]+' attacks your '+names[type(next.b[skewer.front])]+' with your '+
         names[type(next.b[skewer.back])]+' behind it. This is a skewer threat.';
       const hits=next.pseudo().filter(x=>x.from===m.to&&x.cap&&value(x.cap)>value(m.piece));
-      if(hits.length>1)return 'The '+names[type(m.piece)]+' forks your '+
-        hits.map(x=>names[type(x.cap)]+' on '+square(x.to)).join(' and your ')+'. You may struggle to save both.';
+      if(hits.length>1){
+        const canTake=next.legal().some(x=>x.to===m.to&&x.cap);
+        return 'The '+names[type(m.piece)]+' may fork your '+
+          hits.map(x=>names[type(x.cap)]+' on '+square(x.to)).join(' and your ')+
+          (canTake?'. Check whether you can capture the attacking piece.':'. You may struggle to save both.');
+      }
       if(m.cap){
         const played=this.legal().find(x=>Pardon.uci(x)===uci);
         if(played&&m.to===played.to&&value(m.cap)>value(m.piece)&&score<0)
@@ -145,6 +149,37 @@
     const m=this.legal().find(x=>Pardon.uci(x)===uci);
     if(!m)return '';
     const us=this.turn,them=us==='w'?'b':'w',next=copy(this);next.make(m);
+    // Examine attacks after the move as if the same side could move again.
+    // This identifies threats, which the opponent may still be able to stop.
+    const threats=copy(next);threats.turn=us;threats.ep='-';
+    const before=this.pseudo(),attacks=threats.pseudo().filter(x=>x.cap);
+    const targets=attacks.filter(x=>x.from===m.to&&value(x.cap)>=3);
+    if(targets.length>=2){
+      const squares=[...new Set(targets.map(x=>square(x.to)))];
+      if(squares.length>=2){
+        const canTake=next.legal().some(x=>x.to===m.to&&x.cap);
+        return 'Your '+names[type(m.piece)]+' attacks pieces on '+squares.join(' and ')+
+          ' at once. This creates a fork'+(canTake?', but your opponent can capture the attacking piece.':
+          ', which may make it hard to save both targets.');
+      }
+    }
+    const pin=lines(next,us).find(l=>l.attacker===m.to&&l.king);
+    if(pin)return 'Your '+names[type(m.piece)]+' pins the opposing '+names[type(next.b[pin.front])]+
+      ' on '+square(pin.front)+' to the king. Moving it off that line would expose the king.';
+    const skewer=lines(next,us).find(l=>l.attacker===m.to&&value(next.b[l.front])>value(next.b[l.back]));
+    if(skewer)return 'Your '+names[type(m.piece)]+' attacks the opposing '+names[type(next.b[skewer.front])]+
+      ' with another piece behind it. This creates a possible skewer.';
+    const opened=attacks.find(x=>x.from!==m.to&&['b','r','q'].includes(type(x.piece))&&value(x.cap)>=3&&
+      !before.some(y=>y.from===x.from&&y.to===x.to));
+    if(opened)return 'Moving your '+names[type(m.piece)]+' opens an attack by your '+names[type(opened.piece)]+
+      ' on the opposing '+names[type(opened.cap)]+' on '+square(opened.to)+'. This is a discovered attack.';
+    for(let i=0;i<120;i++){
+      const p=!(i&0x88)&&next.b[i];
+      if(p&&side(p)===us&&type(p)!=='k'&&this.attacked(i,them)&&
+        !defenders(this,i,us)&&defenders(next,i,us))
+        return 'Your move adds a defender to your '+names[type(p)]+' on '+square(i)+
+          '. It was under attack and now has support.';
+    }
     const offered=next.legal().filter(x=>x.to===m.to&&x.cap&&value(x.cap)>value(x.piece));
     if(offered.length){
       const reply=offered[0],line=copy(next);line.make(reply);
