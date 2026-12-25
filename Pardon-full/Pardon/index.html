@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pardon – the forgiving chess engine</title>
+<meta name="claude:search" content="Pardon is a chess training game against an engine that explains your blunders and lets you retry as often as you like. Drag and drop pieces, hear sound effects, get hints and inspect debug values such as thinking time.">
+<link rel="icon" href="logo.png">
+<style>
+:root{--bg:#f2f2f2;--ink:#222;--line:#bbb;--light:#dcdcdc;--dark:#8b8b8b;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1b1b1b;--ink:#e8e8e8;--line:#555;color-scheme:dark}:root:not([data-theme=light]) header img{filter:brightness(1.6) saturate(.8)}}
+:root[data-theme=dark]{--bg:#1b1b1b;--ink:#e8e8e8;--line:#555;color-scheme:dark}
+:root[data-theme=dark] header img{filter:brightness(1.6) saturate(.8)}
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{padding:1rem;display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:1rem}
+header{width:100%;display:flex;gap:.6rem;align-items:center}
+header img{width:40px;height:40px;animation:spin 12s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){header img{animation:none}}
+h1{margin:0;font-size:1.4rem;font-weight:600}
+#wrap{position:relative;width:min(100%,46rem,max(20rem,100vh - 6rem))}#arrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;stroke-width:.16;stroke-linecap:round}button[aria-pressed=true]{background:#8886}
+#board{display:grid;grid-template-columns:repeat(8,1fr);touch-action:none;user-select:none}
+.s{aspect-ratio:1;min-width:0;display:grid;place-items:center;background:var(--light);cursor:grab}
+.s{overflow:hidden}.s svg{width:88%;height:88%;pointer-events:none}
+.d{background:var(--dark)}.last{background-image:linear-gradient(#e6d36a80,#e6d36a80)}
+.sel{box-shadow:inset 0 0 0 3px #222}.to{background-image:radial-gradient(circle,#0005 16%,transparent 18%)}
+.w{fill:#fff;stroke:#222}.b{fill:#262626;stroke:#eee}
+svg{stroke-width:1.5;stroke-linejoin:round}
+#ghost{position:fixed;left:0;top:0;width:3.6rem;height:3.6rem;pointer-events:none;z-index:9}
+aside{width:min(100%,22rem)}
+#chat{height:min(55vh,28rem);overflow-y:auto;border:1px solid var(--line);border-radius:6px;padding:.6rem;margin-bottom:.6rem}
+#chat p{margin:0 0 .5rem;padding:.4rem .6rem;border-radius:6px;background:#8882}#chat p.warn{border-left:3px solid #c0392b}
+#msg{margin-top:0;min-height:3em}
+button,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:3px;padding:.25rem .6rem;margin:0 .3rem .5rem 0;cursor:pointer}
+dl{display:grid;grid-template-columns:auto 1fr;gap:.2rem 1rem}
+dt{opacity:.7}dd{margin:0;text-align:right}
+pre{font-size:.75rem;white-space:pre-wrap;max-height:10rem;overflow:auto}
+.s.capturable{box-shadow:inset 0 0 0 5px #777}
+#recapture-help{font-size:.9rem;white-space:pre-line;line-height:1.45}
+#set{display:flex;flex-direction:column;align-items:flex-start;gap:.5rem;margin:.6rem 0;text-align:left}
+[hidden]{display:none!important}
+main{max-width:66rem;margin:auto;display:grid;grid-template-columns:minmax(0,1fr) 20rem;gap:1rem 1.5rem;align-items:start}
+header{grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:.6rem}
+#wrap{width:100%;max-width:max(20rem,100vh - 7rem);justify-self:center}
+aside{width:auto;display:flex;flex-direction:column;gap:.6rem;text-align:left}
+#chat{height:min(50vh,26rem);margin:0;border:0;padding:0}
+#chat p{background:none;border-radius:0;border-left:3px solid var(--line);padding:.1rem .7rem;margin-bottom:.8rem}
+#ask:not([hidden]),.row{display:flex;gap:.4rem}
+#ask{flex-direction:column}
+button{margin:0;min-height:2.4rem}.row button{flex:1}
+#start,#redo{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.key{margin:0}
+details{border-top:1px solid var(--line);padding-top:.5rem}summary{cursor:pointer}
+details.inner{margin-top:.5rem}
+#set label{display:flex;justify-content:space-between;align-items:center;gap:.6rem;width:100%}
+#set select{margin:0;max-width:11rem}
+@media (max-width:46rem){main{grid-template-columns:minmax(0,1fr)}#chat{height:14rem}}
+.play{display:flex;justify-content:space-between;align-items:center}.play select{margin:0}
+</style></head><body><main>
+<header><img src="logo.png" alt="Pardon logo"><h1>Pardon</h1></header>
+<div id="wrap"><div id="board"></div><svg id="arrows" viewBox="0 0 8 8"></svg></div>
+<aside>
+<div id="recapture-help" role="status" aria-live="polite" hidden></div>
+<div id="arrow-help" role="status" aria-live="polite" style="white-space:pre-line;font-size:.9rem;line-height:1.45" hidden></div>
+<div id="chat" aria-live="polite"></div>
+<div id="ask" hidden><button id="redo">Take it back</button><button id="hint">Show a better move</button><button id="keep">Keep my move</button></div>
+<button id="start" hidden>Start game</button><label class="play">Help <select id="mode"><option value="full" selected>Beginner: guide me</option><option value="some">Normal: explain mistakes</option><option value="strict">Strict: I find out myself</option></select></label><label class="play">Play as <select id="color"><option value="w">White</option><option value="b">Black</option><option value="r">Random</option></select></label><div class="row"><button id="pen" aria-pressed="false">Draw arrows</button><button id="new">New game</button></div>
+<details><summary>Settings</summary><div id="set"><label>Pardon waits before moving <select id="delay"><option value="0">not at all</option><option value="1000" selected>1 second</option><option value="2500">2.5 seconds</option></select></label><label>Engine strength <select id="depth"><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label><button id="mute">Sound: on</button><label>Volume <input id="volume" type="range" min="0" max="100" value="25"></label><label>Stop me when a move loses <select id="strict"><option value="100" selected>1 pawn or more</option><option value="200">2 pawns or more</option><option value="300">3 pawns or more</option></select></label><label><input id="backinfo" type="checkbox"> Show whether the opponent can recapture</label></div><details class="inner"><summary>Debug info</summary><dl id="stats"></dl><pre id="log"></pre></details></details>
+</aside>
+</main>
+<script src="pardon.js"></script>
+<script src="coach.js"></script>
+<script src="coordinator.js"></script>
+<script src="coordinate-pardon.js"></script>
+<script src="sounds.js"></script>
+<script>
+const $=id=>document.getElementById(id), BASE='M11 40h23v-5H11z',G={
+p:'M16 35l4-15h5l4 15zM22.5 9a6 6 0 1 0 .1 0z',
+r:'M14 35l2-18h-4V8h5v4h3V8h5v4h3V8h5v9h-4l2 18z',
+n:'M14 35c0-9 8-10 9-16l-9 5-4-5 11-11 2-4 3 5c8 4 9 14 6 26z',
+b:'M16 35l3-9c-6-6-1-14 3.500-18c4.500 4 9.500 12 3.500 18l3 9zM22.500 3a2.500 2.500 0 1 0 .1 0z',
+q:'M13 35L8 12l8 9 6.500-15 6.500 15 8-9-5 23z',
+k:'M14 35c-12-17 1-23 7-15v-8h-5V8h5V3h3v5h5v4h-5v8c6-8 19-2 7 15z'};
+const NAMES={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'};
+let preview,game,sel,pending,busy,seen,log,last,drag,ac,muted=false,run=0;
+const at=(s,g=game)=>g.b[(8-+s[1])*16+s.charCodeAt(0)-97];
+let danger=null,me='w',mine=[],better=false,penOn=false,pen=null;
+function arrow(m,color){
+  const xy=s=>me==='w'?[s.charCodeAt(0)-96.5,8.5-s[1]]:[104.5-s.charCodeAt(0),s[1]-.5],[x,y]=xy(m),[a,b]=xy(m.slice(2,4)),g=Math.atan2(b-y,a-x);
+  const tip=d=>(a-.4*Math.cos(g+d))+','+(b-.4*Math.sin(g+d));
+  return '<g stroke="'+color+'" fill="'+color+'" opacity=".8"><line x1="'+x+'" y1="'+y+'" x2="'+(a-.3*Math.cos(g))+'" y2="'+(b-.3*Math.sin(g))+'"/><polygon stroke="none" points="'+a+','+b+' '+tip(.55)+' '+tip(-.55)+'"/></g>';
+}
+// Explain the same position used to draw each coach arrow.
+function arrowMeaning(uci,g,kind){
+  const from=uci.slice(0,2),to=uci.slice(2,4),p=at(from,g);
+  if(!p)return '';
+  const who=NAMES[p.toLowerCase()],target=at(to,g);
+  const pawnCapture=who==='pawn'&&from[0]!==to[0];
+  const captured=target?NAMES[target.toLowerCase()]:pawnCapture?'pawn':null;
+  if(kind==='green')return 'Green arrow — Suggested move: your '+who+' from '+from+' to '+to+'.';
+  const context=kind==='preview'?' after your proposed move':' if you leave the position as it is';
+  return 'Red arrow — '+foe()+"'s "+who+' can move from '+from+' to '+to+context+(captured?', capturing your '+captured:'')+'.';
+}
+function arrows(){
+  let h=mine.map(m=>arrow(m,'#e69500')).join('');
+  if(danger&&!pending)h+=arrow(danger,'#d32f2f');
+  if(pending&&pending.threat&&$('mode').value!=='strict')h+=arrow(pending.threat,'#d32f2f');
+  if(pending&&better&&$('mode').value!=='strict')h+=arrow(pending.best,'#2e9e44');
+  $('arrows').innerHTML=h;
+  const explanations=[];
+  if(danger&&!pending)explanations.push(arrowMeaning(danger,game,'danger'));
+  if(pending&&pending.threat&&$('mode').value!=='strict'){
+    const position=new Pardon(game.fen());position.move(pending.uci);
+    explanations.push(arrowMeaning(pending.threat,position,'preview'));
+  }
+  if(pending&&better&&$('mode').value!=='strict')explanations.push(arrowMeaning(pending.best,game,'green'));
+  const help=$('arrow-help'),message=explanations.filter(Boolean).join('\n');
+  if(help.textContent!==message)help.textContent=message;
+  help.hidden=!message;
+}
+const foe=()=>me==='w'?'Black':'White';
+const say=(t,warn)=>{const p=document.createElement('p');p.textContent=t;if(warn)p.className='warn';$('chat').append(p);$('chat').scrollTop=1e9;};
+const piece=p=>'<svg viewBox="0 0 45 45"><path d="'+G[p.toLowerCase()]+BASE+'"/></svg>', side=p=>p===p.toUpperCase()?'w':'b';
+const buffers={};
+function sound(n){
+  if(muted)return;
+  try{ac=ac||new AudioContext();ac.resume();
+    buffers[n]=buffers[n]||ac.decodeAudioData(Uint8Array.from(atob(SOUND_DATA[n]),c=>c.charCodeAt(0)).buffer);
+    buffers[n].then(buf=>{const src=ac.createBufferSource();src.buffer=buf;const vol=ac.createGain();vol.gain.value=$('volume').value/100;src.connect(vol).connect(ac.destination);src.start();}).catch(()=>{});
+  }catch(e){}
+}
+function draw(){
+  let g=game,mark=last;
+  if(preview){g=new Pardon(game.fen());g.move(preview);mark=preview;}
+  const targets=sel?game.moves().filter(m=>m.startsWith(sel)).map(m=>m.slice(2,4)):[];
+  const take={},recaptures=[];
+  if(!pending&&!preview&&game.turn===me&&sel){
+    for(const m of game.legal()){
+      if(!m.cap||!Pardon.uci(m).startsWith(sel))continue;
+      const to=Pardon.uci(m).slice(2,4);take[to]=' capturable';
+      if($('backinfo').checked){
+        const u=game.make(m),back=game.legal().some(x=>x.to===m.to&&x.cap);Object.assign(game,u);
+        recaptures.push(to+': '+foe()+(back?' can recapture on '+to+'.':' cannot immediately recapture on '+to+'.'));
+      }
+    }
+  }
+  const info=$('recapture-help'),message=recaptures.join('\n');
+  if(info.textContent!==message)info.textContent=message;
+  info.hidden=!message;
+  $('board').innerHTML='';
+  for(let r=0;r<8;r++)for(let f=0;f<8;f++){
+    const s=me==='w'?'abcdefgh'[f]+(8-r):'hgfedcba'[f]+(r+1),p=at(s,g),d=document.createElement('div');
+    d.className='s'+((r+f)%2?' d':'')+(p?' '+side(p):'')+(s===sel?' sel':'')+(targets.includes(s)?' to':'')+(mark&&(mark.startsWith(s)||mark.slice(2,4)===s)?' last':'');
+    d.className+=take[s]||'';d.dataset.s=s;d.innerHTML=p?piece(p):'';$('board').append(d);
+  }
+  arrows();
+}
+function stats(r){
+  const rows=r?[['Thinking time',r.ms+' ms'],['Depth reached',r.depth],['Positions searched',r.nodes.toLocaleString('en')],['Positions per second',r.nps.toLocaleString('en')],['Evaluation (engine side)',(r.score/100).toFixed(2)],['Expected line',r.pv.join(' ')]]:[['Thinking time','no search yet']];
+  $('stats').innerHTML=rows.map(([a,b])=>'<dt>'+a+'</dt><dd>'+b+'</dd>').join('');
+}
+function note(t){log.push(t);$('log').textContent=log.slice(-30).join('\n');}
+function reset(){run++;game=new Pardon();sel=pending=last=preview=danger=null;mine=[];better=false;endDrag();busy=false;seen={};log=[];$('log').textContent='';$('chat').innerHTML='';$('ask').hidden=true;stats();
+  const c=$('color').value;me=c==='r'?(Math.random()<.5?'w':'b'):c;
+  busy=true;say('You play '+(me==='w'?'White':'Black')+'. Press Start game when you are ready.');$('start').hidden=false;draw();
+}
+function play(uci,quiet){
+  const cap=at(uci.slice(2,4))||(at(uci.slice(0,2)).toLowerCase()==='p'&&uci[0]!==uci[2]);
+  game.move(uci);last=uci;draw();if(game.inCheck())sound('check');else if(!quiet)sound(cap?'capture':'move');
+  const key=game.fen().split(' ').slice(0,4).join(' ');seen[key]=(seen[key]||0)+1;
+  const st=seen[key]>2?'draw':game.status();
+  if(st==='playing')return false;
+  busy=true;
+  if(st==='checkmate'){const lost=game.turn===me;say(lost?'Checkmate. Pardon wins.':'Checkmate. You win!');sound(lost?'lose':'win');}
+  else say('Draw.');
+  return true;
+}
+// let the browser paint the move before the search blocks the thread
+const later=fn=>{const id=run;requestAnimationFrame(()=>setTimeout(()=>id===run&&fn(),20));};
+function tryMove(uci){
+  busy=true;sel=danger=null;mine=[];better=false;preview=uci;draw();
+  const taken=at(uci.slice(2,4));sound(taken?'capture':'move');
+  later(()=>{
+    const j=game.judge(uci,+$('depth').value);
+    note('check '+uci+': loss '+j.loss+', best '+j.best);
+    if(j.loss>=+$('strict').value){pending={uci,...j};$('ask').hidden=false;$('hint').disabled=false;draw();sound('pardon');
+      $('hint').hidden=$('mode').value==='strict';
+      if($('mode').value==='strict'){say('That move is a mistake. Look at what your opponent can do, then try again.',true);return;}
+      say('Your '+NAMES[at(uci.slice(0,2)).toLowerCase()]+' move is a mistake'+(j.loss<9000?' (costs about '+(j.loss/100).toFixed(1)+' pawns)':'')+'.',true);
+      say('Why: '+j.why,true);
+      }
+    else{
+      if($('mode').value==='full'){
+        if(j.uncertain)say('I could not analyze deeply enough to judge this move confidently.');
+        else if(j.loss<=30)say('Good move! '+game.describe(uci));
+      }
+      commit(uci);
+    }
+  });
+}
+function commit(uci){
+  $('ask').hidden=true;pending=preview=null;busy=true;
+  if(play(uci,true))return;
+  engineMove();
+}
+function engineMove(){
+  busy=true;
+  later(()=>{
+    const r=game.search({depth:+$('depth').value,time:3000});
+    stats(r);note('reply '+r.move+' in '+r.ms+' ms');
+    const id=run;
+    setTimeout(()=>{if(id!==run)return;busy=false;if(!play(r.move)){say('Your move.');warn();}},Math.max(0,+$('delay').value-r.ms));
+  });
+}
+// beginner mode: point out a piece that is in danger
+function warn(){
+  if($('mode').value!=='full')return;
+  if(game.inCheck()){say('You are in check: move your king, block, or capture the attacker.',true);return;}
+  const turn=game.turn,ep=game.ep,val={p:1,n:3,b:3,r:5,q:9,k:99};
+  // Threats are hypothetical opponent moves. En passant expires if we pass the turn.
+  game.turn=turn==='w'?'b':'w';
+  game.ep='-';
+  const hits=game.legal().filter(m=>m.cap).sort((a,b)=>val[b.cap.toLowerCase()]-val[a.cap.toLowerCase()]);
+  const m=hits.find(m=>{
+    const u=game.make(m),back=game.legal().some(x=>x.to===m.to);Object.assign(game,u);
+    return !back||val[m.cap.toLowerCase()]>val[m.piece.toLowerCase()];
+  });
+  game.turn=turn;game.ep=ep;
+  if(m){danger=Pardon.uci(m);arrows();say('Careful: your '+NAMES[m.cap.toLowerCase()]+' is in danger. Move it, protect it, or find something even stronger.',true);}
+}
+const find=to=>sel&&game.moves().find(m=>m.startsWith(sel+to));
+const place=e=>{drag.el.style.transform='translate('+e.clientX+'px,'+e.clientY+'px) translate(-50%,-60%)';};
+function endDrag(){if(drag){drag.el.remove();drag=null;}}
+$('board').oncontextmenu=e=>e.preventDefault();
+$('board').onpointerdown=e=>{
+  const s=e.target.dataset.s;if(!s||!e.isPrimary)return;
+  if(e.button===2||penOn){e.preventDefault();pen=s;return;}
+  if(busy)return;
+  mine=[];arrows();
+  e.preventDefault();endDrag();
+  const m=find(s);if(m)return tryMove(m);
+  const p=at(s);sel=p&&side(p)===me&&game.turn===me?s:null;draw();
+  if(!sel)return;
+  document.body.insertAdjacentHTML('beforeend',piece(p));const el=document.body.lastElementChild;el.id='ghost';el.classList.add(me);
+  drag={el,from:s};place(e);$('board').querySelector('[data-s='+s+']').innerHTML='';
+};
+document.onpointermove=e=>drag&&place(e);
+document.onpointerup=e=>{
+  if(pen){
+    const t=document.elementFromPoint(e.clientX,e.clientY),to=t&&t.dataset.s;
+    if(to&&to!==pen){const m=pen+to;mine=mine.includes(m)?mine.filter(x=>x!==m):[...mine,m];arrows();}
+    pen=null;return;
+  }
+  if(!drag)return;
+  const from=drag.from;endDrag();
+  const t=document.elementFromPoint(e.clientX,e.clientY),s=t&&t.dataset.s,m=s&&s!==from&&find(s);
+  if(m)tryMove(m);else draw();
+};
+document.onpointercancel=()=>{pen=null;endDrag();draw();};
+$('redo').onclick=()=>{pending=preview=null;busy=false;$('ask').hidden=true;draw();sound('back');say('Try again.');};
+$('keep').onclick=()=>commit(pending.uci);
+$('hint').onclick=()=>{better=true;arrows();say('Green arrow: '+game.describe(pending.best));
+  const gain=pending.loss>9000?'Your move would let '+foe()+' force checkmate, this one does not.':'It leaves you about '+(pending.loss/100).toFixed(1)+' pawns better off than your move.';
+  say('Why it is better: '+gain);$('hint').disabled=true;};
+$('start').onclick=()=>{$('start').hidden=true;if(me==='b')engineMove();else{busy=false;say('Your move.');}};
+$('mode').onchange=()=>{$('strict').value=$('mode').value==='full'?'100':'200';$('hint').hidden=$('mode').value==='strict';arrows();};
+$('new').onclick=$('color').onchange=reset;
+$('backinfo').onchange=draw;
+$('pen').onclick=()=>{penOn=!penOn;$('pen').setAttribute('aria-pressed',penOn);};
+$('mute').onclick=()=>{muted=!muted;$('mute').textContent='Sound: '+(muted?'off':'on');};
+// Logo easter egg: preserve the rotation while changing its speed.
+const logo=document.querySelector('header img');
+const halo=document.createElement('span');
+logo.before(halo);
+halo.append(logo);
+halo.style.cssText='display:inline-grid;place-items:center;position:relative;padding:16px;margin:-16px;flex-shrink:0';
+let spinRate=1,spinTimer;
+logo.tabIndex=0;
+logo.setAttribute('role','button');
+logo.setAttribute('aria-label','Spin Pardon logo');
+logo.style.cursor='pointer';
+function glowLogo(){
+  const speed=Math.max(0,Math.min(1,(spinRate-1)/119));
+  const heat=Math.max(0,(spinRate-8)/112);
+  logo.style.scale=String(1+0.2*speed);
+  halo.style.background=heat
+    ? 'radial-gradient(ellipse at center, rgba(20,48,160,'+(heat*.55)+') 0%, rgba(20,48,160,'+(heat*.36)+') 42%, transparent 76%)'
+    : 'none';
+}
+function spinLogo(){
+  spinRate=Math.min(120,spinRate+10);
+  glowLogo();
+  const animation=logo.getAnimations().find(a=>a.animationName==='spin');
+  if(animation)animation.updatePlaybackRate(spinRate);
+  clearInterval(spinTimer);
+  spinTimer=setInterval(()=>{
+    spinRate=1+(spinRate-1)*0.88;
+    if(spinRate<1.02)spinRate=1;
+    glowLogo();
+    const active=logo.getAnimations().find(a=>a.animationName==='spin');
+    if(active)active.updatePlaybackRate(spinRate);
+    if(spinRate===1)clearInterval(spinTimer);
+  },150);
+}
+logo.addEventListener('click',spinLogo);
+logo.addEventListener('keydown',e=>{
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();spinLogo();}
+});
+reset();
+</script></body></html>
