@@ -228,6 +228,28 @@
       ' because '+foe+' gets a stronger continuation. Look at the suggested move to compare your options.';
   };
   const describe=Pardon.prototype.describe;
+  // Describe tactical motifs only after a legal move on a copy of the board.
+  Pardon.prototype.tactic=function(uci){
+    const m=this.legal().find(x=>Pardon.uci(x)===uci);
+    if(!m)return null;
+    const us=this.turn, next=copy(this);next.make(m);
+    const result=(kind,targets=[])=>({kind,targets:targets.map(square)});
+    if(next.status()==='checkmate')return result('mate');
+    const pin=lines(next,us).find(l=>l.attacker===m.to&&l.king);
+    if(pin)return result('pin',[pin.front,pin.back]);
+    const skewer=lines(next,us).find(l=>l.attacker===m.to&&value(next.b[l.front])>value(next.b[l.back]));
+    if(skewer)return result('skewer',[skewer.front,skewer.back]);
+    const attacks=copy(next);attacks.turn=us;attacks.ep='-';
+    const hits=attacks.legal().filter(x=>x.from===m.to&&x.cap&&value(x.cap)>=3);
+    const targets=[...new Set(hits.map(x=>x.to))];
+    if(targets.length>=2)return result('fork',targets);
+    if(next.inCheck())return result('check');
+    const previous=this.pseudo();
+    const opened=attacks.legal().find(x=>x.cap&&value(x.cap)>=3&&x.from!==m.to&&
+      ['b','r','q'].includes(type(x.piece))&&!previous.some(y=>y.from===x.from&&y.to===x.to));
+    if(opened)return result('discovery');
+    return null;
+  };
   Pardon.prototype.describe=function(uci){
     const m=this.legal().find(x=>Pardon.uci(x)===uci);
     if(!m)return '';

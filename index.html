@@ -82,8 +82,6 @@ main{max-width:90rem;grid-template-columns:14rem minmax(0,1fr) 20rem}
 <header><img src="Pardon/logo.png" alt="Pardon logo"><h1>Pardon</h1></header>
 <div id="wrap"><div id="board"></div><svg id="arrows" viewBox="0 0 8 8"></svg></div>
 <aside>
-<div id="recapture-help" role="status" aria-live="polite" hidden></div>
-<div id="arrow-help" role="status" aria-live="polite" style="white-space:pre-line;font-size:.9rem;line-height:1.45" hidden></div>
 <button id="lost" type="button">I'm lost</button>
 <div id="chat" aria-live="polite"></div>
 <div id="ask" hidden><button id="redo">Take it back</button><button id="hint">Show a better move</button><button id="keep">Keep my move</button></div>
@@ -110,11 +108,58 @@ const detail={p:'M18 29h9',r:'M16 17h13M16 31h13',n:'M19 15l2-1M15 21l5-3M25 14q
 const NAMES={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'};
 let preview,game,sel,pending,busy,seen,log,last,drag,ac,muted=false,run=0;
 const at=(s,g=game)=>g.b[(8-+s[1])*16+s.charCodeAt(0)-97];
-let danger=null,me='w',mine=[],better=false,penOn=false,pen=null,lostHint=null,carry=[];
+let danger=null,me='w',mine=[],better=false,penOn=false,pen=null,lostHint=null,carry=[],hintedMove=null,arrowsDismissed=false;
+let tacticMarks=[],tacticJob=0;
+const arrowMessages=new Set();
+function chatArrow(text,warn=false){
+  if(!text||$('mode').value==='none')return;
+  const key=game.fen().split(' ').slice(0,4).join(' ')+'|'+text;
+  if(arrowMessages.has(key))return;
+  arrowMessages.add(key);say(text,warn);
+}
+function clearTactic(){tacticJob++;tacticMarks=[];}
+const tacticReasons={
+  fork:'It attacks two valuable pieces at once. Your opponent may struggle to save both.',
+  pin:'It pins a piece to the king, so that piece cannot move off the line.',
+  skewer:'It attacks the front piece. If it moves, the piece behind may be lost.',
+  discovery:'It opens a line for another piece to attack.',
+  check:'It gives check, so your opponent must respond.',
+  mate:'It is checkmate.'
+};
+// Look for a tactical idea in the engine's preferred move, without interrupting play.
+function suggestTactic(){
+  if($('mode').value!=='deep'||busy||pending||preview||!$('start').hidden||game.turn!==me)return;
+  const fen=game.fen(),job=++tacticJob;
+  let worker,url,timer;
+  const stop=()=>{clearTimeout(timer);if(worker)worker.terminate();if(url)URL.revokeObjectURL(url);};
+  try{
+    const handler='self.onmessage=e=>{try{self.postMessage(new Pardon(e.data).search({depth:3,time:1000}));}catch(err){self.postMessage(null);}}';
+    url=URL.createObjectURL(new Blob([COACH_WORKER_SOURCE,'\n;',handler],{type:'text/javascript'}));
+    worker=new Worker(url);
+    timer=setTimeout(stop,3000);
+    worker.onerror=stop;
+    worker.onmessage=e=>{
+      stop();
+      if(job!==tacticJob||$('mode').value!=='deep'||busy||pending||preview||game.fen()!==fen)return;
+      const move=e.data?.move;if(!move)return;
+      const idea=game.tactic(move);if(!idea)return;
+      tacticMarks=[[move,'#2e9e44'],...idea.targets.map(s=>[move.slice(2,4)+s,'#e69500'])];
+      arrows();
+      say('Green arrow — Tactical idea: '+move.slice(0,2)+'–'+move.slice(2,4)+'. '+(quickExplanation(move)||tacticReasons[idea.kind])+
+        (idea.targets.length?' Orange arrows show the targets after this move.':''));
+    };
+    worker.postMessage(fen);
+  }catch(e){stop();}
+}
 function arrow(m,color){
-  const xy=s=>me==='w'?[s.charCodeAt(0)-96.5,8.5-s[1]]:[104.5-s.charCodeAt(0),s[1]-.5],[x,y]=xy(m),[a,b]=xy(m.slice(2,4)),g=Math.atan2(b-y,a-x);
+  const xy=s=>me==='w'?[s.charCodeAt(0)-96.5,8.5-s[1]]:[104.5-s.charCodeAt(0),s[1]-.5],[x,y]=xy(m),[a,b]=xy(m.slice(2,4));
+  const knight=[Math.abs(a-x),Math.abs(b-y)].sort((u,v)=>u-v).join(',')==='1,2';
+  const bend=knight?(Math.abs(a-x)===2?[a,y]:[x,b]):[x,y];
+  const g=Math.atan2(b-bend[1],a-bend[0]);
   const tip=d=>(a-.4*Math.cos(g+d))+','+(b-.4*Math.sin(g+d));
-  return '<g stroke="'+color+'" fill="'+color+'" opacity=".8"><line x1="'+x+'" y1="'+y+'" x2="'+(a-.3*Math.cos(g))+'" y2="'+(b-.3*Math.sin(g))+'"/><polygon stroke="none" points="'+a+','+b+' '+tip(.55)+' '+tip(-.55)+'"/></g>';
+  const path='M'+x+' '+y+(knight?' L'+bend[0]+' '+bend[1]:'')+
+    ' L'+(a-.3*Math.cos(g))+' '+(b-.3*Math.sin(g));
+  return '<g stroke="'+color+'" fill="'+color+'" opacity=".8"><path fill="none" d="'+path+'"/><polygon stroke="none" points="'+a+','+b+' '+tip(.55)+' '+tip(-.55)+'"/></g>';
 }
 // Explain the same position used to draw each coach arrow.
 function arrowMeaning(uci,g,kind){
@@ -127,24 +172,55 @@ function arrowMeaning(uci,g,kind){
   const context=kind==='preview'?' after your proposed move':' if you leave the position as it is';
   return 'Red arrow — '+foe()+"'s "+who+' can move from '+from+' to '+to+context+(captured?', capturing your '+captured:'')+'.';
 }
+function influence(g,from){
+  const p=g.b[from];if(!p)return [];
+  const t=p.toLowerCase(),white=p===p.toUpperCase();
+  const dirs=t==='p'?(white?[-17,-15]:[15,17]):t==='n'?[-33,-31,-18,-14,14,18,31,33]:
+    t==='b'?[-17,-15,15,17]:t==='r'?[-16,-1,1,16]:[-17,-15,15,17,-16,-1,1,16];
+  const sliding=['b','r','q'].includes(t),out=[];
+  for(const d of dirs)for(let i=from+d;!(i&0x88);i+=d){
+    out.push(i);if(g.b[i]||!sliding)break;
+  }
+  return out;
+}
+const squareName=i=>'abcdefgh'[i&7]+(8-(i>>4));
+const squareIndex=s=>(8-Number(s[1]))*16+s.charCodeAt(0)-97;
 function arrows(){
+  if(arrowsDismissed){
+    $('arrows').innerHTML='';return;
+  }
   let h=mine.map(m=>arrow(m,'#e69500')).join('');
+  const detailed=$('mode').value==='deep'&&sel&&!busy&&!pending&&!preview;
+  if(detailed){
+    const destinations=new Set(),captures=[];
+    for(const move of game.legal().filter(m=>Pardon.uci(m).startsWith(sel))){
+      if(destinations.has(move.to))continue;
+      destinations.add(move.to);
+      if(move.cap){h+=arrow(Pardon.uci(move),'#e69500');captures.push(squareName(move.to));}
+    }
+    if(captures.length)chatArrow('Orange arrows show what your '+NAMES[at(sel).toLowerCase()]+' can capture: '+captures.join(', ')+'.');
+    const from=squareIndex(sel);
+    for(let i=0;i<120;i++){
+      const p=!(i&0x88)&&game.b[i];
+      if(p&&side(p)!==me&&influence(game,i).includes(from)){
+        h+=arrow(squareName(i)+sel,'#d32f2f');
+        chatArrow('Red arrow — '+foe()+"'s "+NAMES[p.toLowerCase()]+' on '+squareName(i)+' attacks your '+NAMES[at(sel).toLowerCase()]+' on '+sel+'.',true);
+        break;
+      }
+    }
+  }
   if(busy&&!pending&&!preview)for(const [move,color] of carry)h+=arrow(move,color);
+  if(!busy&&!pending&&!preview&&$('mode').value==='deep')for(const [move,color] of tacticMarks)h+=arrow(move,color);
   if(lostHint&&!pending)h+=arrow(lostHint,'#2e9e44');
   if(danger&&!pending)h+=arrow(danger,'#d32f2f');
   if(pending&&pending.threat&&$('mode').value!=='strict')h+=arrow(pending.threat,'#d32f2f');
   if(pending&&better&&$('mode').value!=='strict')h+=arrow(pending.best,'#2e9e44');
   $('arrows').innerHTML=h;
-  const explanations=[];
-  if(danger&&!pending)explanations.push(arrowMeaning(danger,game,'danger'));
+  if(danger&&!pending)chatArrow(arrowMeaning(danger,game,'danger')+' Move it, protect it, or look for a stronger move.',true);
   if(pending&&pending.threat&&$('mode').value!=='strict'){
     const position=new Pardon(game.fen());position.move(pending.uci);
-    explanations.push(arrowMeaning(pending.threat,position,'preview'));
+    chatArrow(arrowMeaning(pending.threat,position,'preview'),true);
   }
-  if(pending&&better&&$('mode').value!=='strict')explanations.push(arrowMeaning(pending.best,game,'green'));
-  const help=$('arrow-help'),message=explanations.filter(Boolean).map(PardonLanguage.translate).join('\n');
-  if(help.textContent!==message)help.textContent=message;
-  help.hidden=!message;
 }
 const foe=()=>me==='w'?'Black':'White';
 const say=(t,warn)=>{
@@ -178,9 +254,7 @@ function draw(){
       }
     }
   }
-  const info=$('recapture-help'),message=recaptures.map(PardonLanguage.translate).join('\n');
-  if(info.textContent!==message)info.textContent=message;
-  info.hidden=!message;
+  for(const message of recaptures)chatArrow(message);
   $('board').innerHTML='';
   for(let r=0;r<8;r++)for(let f=0;f<8;f++){
     const s=me==='w'?'abcdefgh'[f]+(8-r):'hgfedcba'[f]+(r+1),p=at(s,g),d=document.createElement('div');
@@ -195,6 +269,9 @@ function stats(r){
 }
 function note(t){log.push(t);$('log').textContent=log.slice(-30).join('\n');}
 function reset(){run++;game=new Pardon();sel=pending=last=preview=danger=lostHint=null;mine=[];carry=[];better=false;endDrag();busy=false;seen={};log=[];$('log').textContent='';$('chat').innerHTML='';$('ask').hidden=true;stats();
+  arrowMessages.clear();
+  clearTactic();
+  hintedMove=null;arrowsDismissed=false;
   seen[positionKey(game)]=1;
   const c=$('color').value;me=c==='r'?(Math.random()<.5?'w':'b'):c;
   busy=true;say('You play '+(me==='w'?'White':'Black')+'. Press Start game when you are ready.');$('start').hidden=false;draw();
@@ -229,12 +306,16 @@ function analyzePosition(fen,uci,maxDepth,threshold,quickOnly=false){
     return {best,reply,score,loss:Math.max(0,best.score-score)};
   }
   let r=pass(Math.min(3,maxDepth),450);
-  const tactical=!!game.legal().find(m=>Pardon.uci(m)===uci&&m.cap)||after.inCheck();
+  const played=game.legal().find(m=>Pardon.uci(m)===uci);
+  const values={p:1,n:3,b:3,r:5,q:9,k:100};
+  const offered=played&&after.legal().some(m=>m.to===played.to&&m.cap&&
+    values[m.cap.toLowerCase()]>values[m.piece.toLowerCase()]);
+  const tactical=!!played?.cap||after.inCheck()||offered;
   if(!quickOnly&&maxDepth>3&&status==='playing'&&
     (r.loss>=threshold*.5||r.best.depth<3||r.reply.depth<2||tactical))
     r=pass(maxDepth,1400);
   const uncertain=status==='playing'&&(r.best.depth<Math.min(3,maxDepth)||r.reply.depth<Math.min(2,Math.max(1,r.best.depth-1)));
-  return {loss:uncertain?0:r.loss,uncertain,best:r.best.move,threat:r.reply.move,
+  return {loss:uncertain?0:r.loss,uncertain,best:r.best.move,threat:r.reply.move,line:r.reply.pv,
     why:game.explain(uci,r.best,r.reply,status,r.score)};
 }
 function analyzeInBackground(fen,uci,depth,threshold){
@@ -282,6 +363,10 @@ function choosePromotion(uci){
 }
 function tryMove(uci,promotionChosen=false){
   if(uci.length===5&&!promotionChosen){choosePromotion(uci);return;}
+  clearTactic();
+  const alreadyExplained=hintedMove===uci;
+  arrowsDismissed=false;
+  hintedMove=null;
   if($('mode').value==='none'){
     const taken=at(uci.slice(2,4));sound(taken?'capture':'move');
     commit(uci);return;
@@ -302,12 +387,29 @@ function tryMove(uci,promotionChosen=false){
       $('hint').hidden=$('mode').value==='strict';
       if($('mode').value==='strict'){say('That move is a mistake. Look at what your opponent can do, then try again.',true);return;}
       say('Your '+NAMES[at(uci.slice(0,2)).toLowerCase()]+' move is a mistake'+(j.loss<9000?' (costs about '+(j.loss/100).toFixed(1)+' pawns)':'')+'.',true);
-      say('Why: '+j.why,true);
+      if($('mode').value==='deep'){
+        const after=new Pardon(game.fen());after.move(uci);
+        const reply=after.legal().find(m=>Pardon.uci(m)===j.threat);
+        if(reply?.cap)say(foe()+' can capture your '+NAMES[reply.cap.toLowerCase()]+' on '+j.threat.slice(2,4)+'.',true);
+        else if(reply){
+          after.make(reply);
+          if(after.inCheck())say(foe()+' can give check with '+j.threat.slice(0,2)+'–'+j.threat.slice(2,4)+'.',true);
+          else say('Try the suggested move to avoid a stronger reply.',true);
+        }
+      }else say('Why: '+j.why,true);
       }
     else{
-      if($('mode').value==='full'){
+      if($('mode').value==='deep'&&!j.uncertain&&!alreadyExplained){
+        const reason=quickExplanation(uci);
+        if(reason)say((j.loss<=30?'Good move! ':'Your move: ')+reason);
+      }else if(['full','deep'].includes($('mode').value)){
         if(j.uncertain)say('I could not analyze deeply enough to judge this move confidently.');
-        else if(j.loss<=30)say('Good move! '+game.describe(uci));
+        else if(j.loss<=30&&!alreadyExplained){
+          const description=game.describe(uci);
+          if(description&&!description.includes('short search cannot establish enough compensation'))
+            say('Good move! '+description);
+        }
+        else if($('mode').value==='deep'&&!alreadyExplained)say('Move played: '+game.describe(uci));
       }
       commit(uci);
     }
@@ -329,12 +431,13 @@ function engineMove(){
     }
     stats(r);note('reply '+r.move+' in '+r.ms+' ms');
     const id=run;
-    setTimeout(()=>{if(id!==run)return;carry=[];busy=false;if(!play(r.move)){say('Your move.');warn();}},Math.max(0,+$('delay').value-r.ms));
+    setTimeout(()=>{if(id!==run)return;carry=[];busy=false;if(!play(r.move)){say('Your move.');warn();suggestTactic();}},Math.max(0,+$('delay').value-r.ms));
   });
 }
 // beginner mode: point out a piece that is in danger
 function warn(){
-  if($('mode').value!=='full')return;
+  arrowsDismissed=false;
+  if(!['full','deep'].includes($('mode').value))return;
   if(game.inCheck()){say('You are in check: move your king, block, or capture the attacker.',true);return;}
   const turn=game.turn,ep=game.ep,val={p:1,n:3,b:3,r:5,q:9,k:99};
   // Threats are hypothetical opponent moves. En passant expires if we pass the turn.
@@ -346,19 +449,35 @@ function warn(){
     return !back||val[m.cap.toLowerCase()]>val[m.piece.toLowerCase()];
   });
   game.turn=turn;game.ep=ep;
-  if(m){danger=Pardon.uci(m);arrows();say('Careful: your '+NAMES[m.cap.toLowerCase()]+' is in danger. Move it, protect it, or find something even stronger.',true);}
+  if(m){danger=Pardon.uci(m);arrows();}
 }
 const find=to=>sel&&game.moves().find(m=>m.startsWith(sel+to));
 const place=e=>{drag.el.style.transform='translate('+e.clientX+'px,'+e.clientY+'px) translate(-50%,-60%)';};
 function endDrag(){if(drag){drag.el.remove();drag=null;}}
 $('board').oncontextmenu=e=>e.preventDefault();
+let lastBoardPress=null;
+function dismissArrows(){
+  clearTactic();
+  mine=[];danger=lostHint=null;carry=[];better=false;arrowsDismissed=true;
+  arrows();
+}
+$('board').ondblclick=e=>{
+  e.preventDefault();dismissArrows();
+};
 $('board').onpointerdown=e=>{
+  const now=performance.now();
+  if(e.button===0&&lastBoardPress&&now-lastBoardPress.time<350&&
+    Math.hypot(e.clientX-lastBoardPress.x,e.clientY-lastBoardPress.y)<12){
+    e.preventDefault();lastBoardPress=null;endDrag();sel=null;draw();dismissArrows();return;
+  }
+  lastBoardPress=e.button===0?{time:now,x:e.clientX,y:e.clientY}:null;
   const s=e.target.dataset.s;if(!s||!e.isPrimary)return;
   if(e.button===2||penOn){e.preventDefault();pen=s;return;}
   if(busy)return;
   arrows();
   e.preventDefault();endDrag();
   const m=find(s);if(m)return tryMove(m);
+  arrowsDismissed=false;
   const p=at(s);sel=p&&side(p)===me&&game.turn===me?s:null;draw();
   if(!sel)return;
   document.body.insertAdjacentHTML('beforeend',piece(p));const el=document.body.lastElementChild;el.id='ghost';el.classList.add(me);
@@ -368,7 +487,7 @@ document.onpointermove=e=>drag&&place(e);
 document.onpointerup=e=>{
   if(pen){
     const t=document.elementFromPoint(e.clientX,e.clientY),to=t&&t.dataset.s;
-    if(to&&to!==pen){const m=pen+to;mine=mine.includes(m)?mine.filter(x=>x!==m):[...mine,m];arrows();}
+    if(to&&to!==pen){arrowsDismissed=false;const m=pen+to;mine=mine.includes(m)?mine.filter(x=>x!==m):[...mine,m];arrows();}
     pen=null;return;
   }
   if(!drag)return;
@@ -378,7 +497,29 @@ document.onpointerup=e=>{
 };
 document.onpointercancel=()=>{pen=null;endDrag();draw();};
 $('redo').onclick=()=>{pending=preview=null;busy=false;$('ask').hidden=true;draw();sound('back');say('Try again.');};
+// One concrete idea per message keeps the explanation close to the board.
+function quickExplanation(uci){
+  const m=game.legal().find(x=>Pardon.uci(x)===uci);if(!m)return '';
+  const idea=game.tactic(uci),who=NAMES[m.piece.toLowerCase()],to=uci.slice(2,4);
+  if(idea?.kind==='fork')return 'Your '+who+' on '+to+' attacks '+idea.targets.join(' and ')+'. This is a fork.';
+  if(idea?.kind==='pin')return 'Your '+who+' pins the piece on '+idea.targets[0]+' to the king.';
+  if(idea?.kind==='skewer')return 'Your '+who+' attacks '+idea.targets[0]+'. The piece on '+idea.targets[1]+' is behind it.';
+  if(idea?.kind==='mate')return 'This move checkmates the opposing king.';
+  if(idea?.kind==='check')return 'You give check, so your opponent must respond.';
+  if(idea?.kind==='discovery')return 'You open an attack for another piece.';
+  if(m.rook)return 'Castling helps protect your king and brings your rook into play.';
+  if(m.promo)return 'Your pawn reaches the last rank and promotes.';
+  if(m.cap)return 'You capture a '+NAMES[m.cap.toLowerCase()]+'.';
+  if(['d4','e4','d5','e5'].includes(to)&&m.piece.toLowerCase()==='p')
+    return 'Your pawn takes space in the center.';
+  if(m.piece.toLowerCase()==='n'&&['1','8'].includes(uci[1]))
+    return 'Your knight comes into play and can reach more squares.';
+  if(m.piece.toLowerCase()==='b'&&['1','8'].includes(uci[1]))
+    return 'Your bishop gets a new diagonal to work on.';
+  return '';
+}
 function hintExplanation(uci,pv=[]){
+  if($('mode').value==='deep')return quickExplanation(uci)||'The engine prefers this move, but I cannot explain a clear reason yet.';
   const reason=game.describe(uci);
   const position=new Pardon(game.fen()),line=[];
   if(!position.move(uci))return '';
@@ -392,8 +533,9 @@ function hintExplanation(uci,pv=[]){
   return 'Why it helps: '+reason+(line.length?' Possible continuation: '+line.join('; ')+'.':'');
 }
 $('lost').onclick=()=>{
+  arrowsDismissed=false;
   if(pending){
-    if(pending.best){better=true;arrows();say('Hint: try your '+NAMES[at(pending.best.slice(0,2)).toLowerCase()]+' from '+pending.best.slice(0,2)+' to '+pending.best.slice(2,4)+'.');say(hintExplanation(pending.best));}
+    if(pending.best){hintedMove=pending.best;better=true;arrows();say('Green arrow — Suggested move: your '+NAMES[at(pending.best.slice(0,2)).toLowerCase()]+' from '+pending.best.slice(0,2)+' to '+pending.best.slice(2,4)+'.');say(hintExplanation(pending.best));}
     return;
   }
   if(busy||!$('start').hidden||game.turn!==me||game.status()!=='playing'){
@@ -401,21 +543,28 @@ $('lost').onclick=()=>{
   }
   const result=game.search({depth:Math.min(3,+$('depth').value),time:1000});
   if(!result.move){say('I could not find a move to suggest.');return;}
-  lostHint=result.move;arrows();
+  lostHint=hintedMove=result.move;arrows();
   say('Green arrow — Try moving your '+NAMES[at(lostHint.slice(0,2)).toLowerCase()]+' from '+lostHint.slice(0,2)+' to '+lostHint.slice(2,4)+'.');
   say(hintExplanation(lostHint,result.pv));
 };
 $('keep').onclick=()=>commit(pending.uci);
-$('hint').onclick=()=>{better=true;arrows();say('Green arrow: '+game.describe(pending.best));
+$('hint').onclick=()=>{arrowsDismissed=false;hintedMove=pending.best;better=true;arrows();
+  if($('mode').value==='deep'){
+    say('Green arrow — Try '+pending.best.slice(0,2)+'–'+pending.best.slice(2,4)+'. '+(quickExplanation(pending.best)||'The engine prefers this move, but I cannot explain a clear reason yet.'));
+    $('hint').disabled=true;return;
+  }
+  say('Green arrow: '+game.describe(pending.best));
   const gain=pending.loss>9000?'Your move would let '+foe()+' force checkmate, this one does not.':'It leaves you about '+(pending.loss/100).toFixed(1)+' pawns better off than your move.';
   say('Why it is better: '+gain);$('hint').disabled=true;};
-$('start').onclick=()=>{$('start').hidden=true;if(me==='b')engineMove();else{busy=false;say('Your move.');}};
+$('start').onclick=()=>{$('start').hidden=true;if(me==='b')engineMove();else{busy=false;say('Your move.');suggestTactic();}};
 $('mode').onchange=()=>{
-  $('strict').value=$('mode').value==='full'?'100':'200';
+  clearTactic();
+  arrowsDismissed=false;
+  $('strict').value=['full','deep'].includes($('mode').value)?'100':'200';
   $('hint').hidden=$('mode').value==='strict';
   $('lost').hidden=$('mode').value==='none';
   $('chat').hidden=$('mode').value==='none';
-  lostHint=danger=null;arrows();
+  lostHint=danger=null;arrows();suggestTactic();
 };
 $('new').onclick=$('color').onchange=reset;
 $('backinfo').onchange=draw;
@@ -445,6 +594,9 @@ opponentLabel.append(opponentSelect);
 $('depth').parentElement.firstChild.textContent='Max coaching depth ';
 $('depth').value='5';
 const freePlay=document.createElement('option');
+const deepGuide=document.createElement('option');
+deepGuide.value='deep';deepGuide.textContent='Deep coaching';
+$('mode').prepend(deepGuide);
 freePlay.value='none';freePlay.textContent='Just play';
 $('mode').append(freePlay);
 const coachingLabel=$('mode').parentElement;

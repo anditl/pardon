@@ -1,6 +1,30 @@
 // Interface and coaching translations.
 const PardonLanguage=(()=>{
   const ui={
+    'Orange shows captures. Red shows an attack on your selected piece.':'Orange zeigt Schlagzüge. Rot zeigt einen Angriff auf deine ausgewählte Figur.',
+    'It attacks two valuable pieces at once. Your opponent may struggle to save both.':'Es greift zwei wertvolle Figuren gleichzeitig an. Der Gegner kann möglicherweise nicht beide retten.',
+    'It pins a piece to the king, so that piece cannot move off the line.':'Es fesselt eine Figur an den König. Die Figur kann die Linie nicht verlassen.',
+    'It attacks the front piece. If it moves, the piece behind may be lost.':'Es greift die vordere Figur an. Zieht sie weg, kann die Figur dahinter verloren gehen.',
+    'It opens a line for another piece to attack.':'Es öffnet eine Angriffslinie für eine andere Figur.',
+    'It gives check, so your opponent must respond.':'Es gibt Schach. Dein Gegner muss reagieren.',
+    'It is checkmate.':'Es ist Schachmatt.',
+    'This move checkmates the opposing king.':'Dieser Zug setzt den gegnerischen König matt.',
+    'You give check, so your opponent must respond.':'Du gibst Schach. Dein Gegner muss reagieren.',
+    'You open an attack for another piece.':'Du öffnest einen Angriff für eine andere Figur.',
+    'Castling helps protect your king and brings your rook into play.':'Die Rochade schützt deinen König und bringt deinen Turm ins Spiel.',
+    'Your pawn reaches the last rank and promotes.':'Dein Bauer erreicht die letzte Reihe und wird umgewandelt.',
+    'Your pawn takes space in the center.':'Dein Bauer gewinnt Raum im Zentrum.',
+    'The engine prefers this move, but I cannot explain a clear reason yet.':'Die Engine bevorzugt diesen Zug, kann den Grund aber noch nicht klar erklären.',
+    'Your knight comes into play and can reach more squares.':'Dein Springer kommt ins Spiel und kann mehr Felder erreichen.',
+    'Your bishop gets a new diagonal to work on.':'Dein Läufer bekommt eine neue Diagonale.',
+    'Try the suggested move to avoid a stronger reply.':'Versuche den vorgeschlagenen Zug, um eine stärkere Antwort zu vermeiden.',
+    'A fork attacks two valuable pieces at once. Your opponent may struggle to save both.':'Eine Gabel greift zwei wertvolle Figuren gleichzeitig an. Der Gegner kann möglicherweise nicht beide retten.',
+    'A pin ties a piece to its king. Moving it off the line would expose the king.':'Eine Fesselung bindet eine Figur an ihren König. Verlässt sie die Linie, steht der König im Schach.',
+    'A skewer attacks the more valuable piece in front. If it moves, the piece behind it may be vulnerable.':'Ein Spieß greift die wertvollere Figur vorne an. Zieht sie weg, kann die Figur dahinter gefährdet sein.',
+    'Moving one piece opens a line for another piece to attack.':'Indem du eine Figur ziehst, öffnest du eine Angriffslinie für eine andere Figur.',
+    'A check forces the opponent to respond to the threat against their king.':'Ein Schach zwingt den Gegner, auf die Drohung gegen seinen König zu reagieren.',
+    'This move checkmates the opposing king.':'Dieser Zug setzt den gegnerischen König matt.',
+    'Orange arrows show the targets after the suggested move.':'Orange Pfeile zeigen die Ziele nach dem vorgeschlagenen Zug.',
     'Start game':'Spiel starten','New game':'Neues Spiel','Draw arrows':'Pfeile zeichnen',
     "I'm lost":'Ich brauche Hilfe','Take it back':'Zurücknehmen','Show a better move':'Besseren Zug zeigen',
     'Keep my move':'Zug behalten','Help':'Hilfe','Play as':'Spielen als',
@@ -22,6 +46,9 @@ const PardonLanguage=(()=>{
   };
   const pieces={pawn:'Bauern',knight:'Springer',bishop:'Läufer',rook:'Turm',queen:'Dame',king:'König'};
   Object.assign(ui,{
+    'Deep coaching':'Tiefgehendes Coaching',
+    'Blue shows legal moves, orange captures, purple friendly support, and red attacks on the selected piece.':'Blau zeigt erlaubte Züge, Orange Schläge, Violett eigene Deckung und Rot Angriffe auf die ausgewählte Figur.',
+    'Blue arrows show legal moves for the selected piece. Orange arrows show possible captures.':'Blaue Pfeile zeigen erlaubte Züge der ausgewählten Figur. Orange Pfeile zeigen mögliche Schläge.',
     'Choose promotion':'Umwandlung wählen','Cancel':'Abbrechen',
     'Queen':'Dame','Rook':'Turm','Bishop':'Läufer','Knight':'Springer',
     'A pawn reaching the last rank can become a queen, rook, bishop or knight. Choose the piece that best fits the position.':'Ein Bauer auf der letzten Reihe kann zur Dame, zum Turm, Läufer oder Springer werden. Wähle die Figur, die am besten zur Stellung passt.',
@@ -79,6 +106,12 @@ const PardonLanguage=(()=>{
   const sideName=c=>ui[c]||c;
   function germanSentence(text){
     let m;
+    if((m=text.match(/^(White|Black) can capture your (\w+) on ([a-h][1-8])\.$/)))
+      return ui[m[1]]+' kann deine Figur ('+pieceName(m[2])+') auf '+m[3]+' schlagen.';
+    if((m=text.match(/^(White|Black) can give check with ([a-h][1-8])–([a-h][1-8])\.$/)))
+      return ui[m[1]]+' kann mit '+m[2]+'–'+m[3]+' Schach geben.';
+    if((m=text.match(/^Green arrow — Try ([a-h][1-8])–([a-h][1-8])\. (.+)$/)))
+      return 'Grüner Pfeil — Versuche '+m[1]+'–'+m[2]+'. '+translate(m[3]);
     if((m=text.match(/^Your move captures an opposing (\w+)\. Check the possible recaptures before trading\.$/)))
       return 'Dein Zug schlägt eine gegnerische Figur ('+(m[1]==='pawn'?'Bauer':pieces[m[1]])+'). Prüfe mögliche Gegenschläge.';
     if((m=text.match(/^This (\w+) move (.+)\.$/))){
@@ -178,6 +211,32 @@ const PardonLanguage=(()=>{
   function translate(text){
     if(lang==='en'||typeof text!=='string')return text;
     if(ui[text])return ui[text];
+    let m;
+    if(text.endsWith(' Move it, protect it, or look for a stronger move.'))
+      return translate(text.slice(0,-' Move it, protect it, or look for a stronger move.'.length))+' Zieh sie weg, decke sie oder suche einen stärkeren Zug.';
+    if((m=text.match(/^Orange arrows show what your (\w+) can capture: ([a-h1-8, ]+)\.$/)))
+      return 'Orange Pfeile zeigen, was deine Figur ('+pieceName(m[1])+') schlagen kann: '+m[2]+'.';
+    if((m=text.match(/^Red arrow — (White|Black)'s (\w+) on ([a-h][1-8]) attacks your (\w+) on ([a-h][1-8])\.$/)))
+      return 'Roter Pfeil — Die gegnerische Figur ('+pieceName(m[2])+') auf '+m[3]+' greift deine Figur ('+pieceName(m[4])+') auf '+m[5]+' an.';
+    if(text.startsWith('Green arrow — Tactical idea: '))
+      return 'Grüner Pfeil — Taktische Idee: '+translate(text.slice('Green arrow — Tactical idea: '.length));
+    if(text.endsWith(' Orange arrows show the targets after this move.'))
+      return translate(text.slice(0,-' Orange arrows show the targets after this move.'.length))+' Orange Pfeile zeigen die Ziele nach diesem Zug.';
+    if((m=text.match(/^Tactical idea: ([a-h][1-8])–([a-h][1-8])\. (.+)$/)))
+      return 'Taktische Idee: '+m[1]+'–'+m[2]+'. '+translate(m[3]);
+    if(text.startsWith('Your move: '))return 'Dein Zug: '+translate(text.slice(11));
+    if((m=text.match(/^Your (\w+) on ([a-h][1-8]) attacks ([a-h][1-8](?: and [a-h][1-8])+)\. This is a fork\.$/)))
+      return 'Deine Figur ('+pieceName(m[1])+') auf '+m[2]+' greift '+m[3].replaceAll(' and ',' und ')+' an. Das ist eine Gabel.';
+    if((m=text.match(/^Your (\w+) pins the piece on ([a-h][1-8]) to the king\.$/)))
+      return 'Deine Figur ('+pieceName(m[1])+') fesselt die Figur auf '+m[2]+' an den König.';
+    if((m=text.match(/^Your (\w+) attacks ([a-h][1-8])\. The piece on ([a-h][1-8]) is behind it\.$/)))
+      return 'Deine Figur ('+pieceName(m[1])+') greift '+m[2]+' an. Die Figur auf '+m[3]+' steht dahinter.';
+    if((m=text.match(/^You capture a (\w+)\.$/)))return 'Du schlägst eine gegnerische Figur ('+pieceName(m[1])+').';
+    if((m=text.match(/^Your (\w+) comes into play and controls more squares\.$/)))
+      return 'Deine Figur ('+pieceName(m[1])+') kommt ins Spiel und kontrolliert mehr Felder.';
+    if((m=text.match(/^Tactical idea: ([a-h][1-8])–([a-h][1-8])\.$/)))
+      return 'Taktische Idee: '+m[1]+'–'+m[2]+'.';
+    if(text.startsWith('Move played: '))return 'Gespielter Zug: '+translate(text.slice(13));
     if(text.startsWith('Remember: ')){
       const marker=' On the board: ',i=text.indexOf(marker);
       if(i>=0){
@@ -186,7 +245,6 @@ const PardonLanguage=(()=>{
         if(m)return 'Merke dir: '+(ui[principle]||principle)+' Auf dem Brett: '+pieceName(m[1])+' '+m[2]+'–'+m[3]+'. '+translate(m[4]);
       }
     }
-    let m;
     if((m=text.match(/^You play (White|Black)\. Press Start game when you are ready\.$/)))
       return 'Du spielst '+ui[m[1]]+'. Starte das Spiel, wenn du bereit bist.';
     if((m=text.match(/^Green arrow — Try moving your (\w+) from ([a-h][1-8]) to ([a-h][1-8])\./)))
