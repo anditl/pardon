@@ -241,7 +241,12 @@ function commit(uci){
 function engineMove(){
   busy=true;
   later(()=>{
-    const r=game.search({depth:+$('depth').value,time:3000});
+    const level=opponentLevels[$('opponent-level').value];
+    const r=game.search({depth:level.depth,time:level.time});
+    if(Math.random()<level.random){
+      const moves=game.moves();
+      if(moves.length)r.move=moves[Math.floor(Math.random()*moves.length)];
+    }
     stats(r);note('reply '+r.move+' in '+r.ms+' ms');
     const id=run;
     setTimeout(()=>{if(id!==run)return;busy=false;if(!play(r.move)){say('Your move.');warn();}},Math.max(0,+$('delay').value-r.ms));
@@ -325,6 +330,25 @@ $('mute').onclick=()=>{muted=!muted;$('mute').textContent=PardonLanguage.transla
 // Logo easter egg: preserve the rotation while changing its speed.
 // Keep game controls opposite the coaching chat.
 const controls=document.createElement('section');
+const opponentLevels={
+  easy:{depth:1,time:350,random:.3},
+  casual:{depth:2,time:700,random:.1},
+  strong:{depth:3,time:1500,random:0},
+  expert:{depth:5,time:4000,random:0}
+};
+const opponentLabel=document.createElement('label');
+opponentLabel.className='play';
+opponentLabel.append(document.createTextNode('Opponent strength'));
+const opponentSelect=document.createElement('select');
+opponentSelect.id='opponent-level';
+opponentSelect.innerHTML='<option value="easy">Easy</option><option value="casual">Casual</option><option value="strong" selected>Strong</option><option value="expert">Expert</option>';
+try{
+  const saved=localStorage.getItem('pardon-opponent');
+  if(Object.hasOwn(opponentLevels,saved))opponentSelect.value=saved;
+}catch(e){}
+opponentSelect.onchange=()=>{try{localStorage.setItem('pardon-opponent',opponentSelect.value);}catch(e){}};
+opponentLabel.append(opponentSelect);
+$('depth').parentElement.firstChild.textContent='Coaching analysis depth ';
 const freePlay=document.createElement('option');
 freePlay.value='none';freePlay.textContent='Just play';
 $('mode').append(freePlay);
@@ -336,6 +360,7 @@ const chatPanel=document.querySelector('aside');
 document.querySelector('#wrap').before(controls);
 controls.append($('start'),$('new'),$('mode').parentElement,$('color').parentElement,
   $('pen').parentElement,chatPanel.querySelector('details'));
+$('new').after(opponentLabel);
 const colorLabel=$('color').parentElement;
 colorLabel.hidden=true;
 const colors=document.createElement('div');
